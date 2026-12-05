@@ -4,7 +4,7 @@ The ecosystem-wide *per-service* view Chef asked for: enumerate EACH service /
 component declared in the SKStacks v2 descriptors (the docker-compose / swarm
 stack files) and report its crypto posture, surface by surface:
 
-    * **transport** — TLS on the wire. Two parts, reported separately:
+    * **transport**: TLS on the wire. Two parts, reported separately:
       the key exchange (``transport_kex``) and the authentication
       (certificates and signatures, ECDSA/RSA via ACME, classical). Behind the
       SKStacks Traefik edge the TLS 1.3 key exchange is the hybrid
@@ -43,7 +43,7 @@ from typing import Optional
 # Posture vocabulary (per-service, transport-focused):
 #   classical  — asymmetric crypto on the wire/identity, Shor-breakable (TLS).
 #   symmetric  — only symmetric crypto present (AES/SHA) — Grover-only.
-#   hybrid-pq  — fully quantum-resistant on every crypto surface (NONE today,
+#   hybrid-pq  : fully quantum-resistant on every crypto surface (NONE today,
 #                honest zero; a hybrid TLS key exchange alone does not qualify).
 #   n/a        — the service has no crypto surface of its own.
 #   unaudited  — could not be classified from the descriptor (UNKNOWN, flagged).
@@ -220,7 +220,7 @@ def _classify(svc: dict, stack: str = "") -> dict:
                 "identity": "unaudited",
                 "note": "Service declares Traefik TLS (certificates classical; "
                         "see TLS key exchange note); image/at-rest/identity not "
-                        "in the posture map — flagged unaudited.",
+                        "in the posture map, flagged unaudited.",
             }
         else:
             surfaces = {
