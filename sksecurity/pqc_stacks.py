@@ -4,8 +4,14 @@ The ecosystem-wide *per-service* view Chef asked for: enumerate EACH service /
 component declared in the SKStacks v2 descriptors (the docker-compose / swarm
 stack files) and report its crypto posture, surface by surface:
 
-    * **transport** — TLS on the wire (classical today: X25519/ECDHE + RSA/ECDSA
-      certs via Traefik/ACME). HTTPS ≠ quantum-resistant; it is *classical*.
+    * **transport** — TLS on the wire. Two parts, reported separately:
+      the key exchange (``transport_kex``) and the authentication
+      (certificates and signatures, ECDSA/RSA via ACME, classical). Behind the
+      SKStacks Traefik edge the TLS 1.3 key exchange is the hybrid
+      X25519MLKEM768 (X25519 + ML-KEM-768, FIPS 203), which protects recorded
+      traffic against harvest-now-decrypt-later. The certificates are still
+      classical, so the ``transport`` roll-up stays *classical*. HTTPS is not
+      quantum-resistant.
     * **at-rest**   — disk encryption / app-level at-rest crypto (mostly none at
       the service layer; volumes are host-FS).
     * **identity**  — service auth (API keys, JWT, mTLS) — classical or n/a.
@@ -15,8 +21,11 @@ secure. A service we can't classify from its descriptor is marked
 ``unaudited`` (NOT ``n/a``, NOT ``classical`` — explicitly unknown). Many
 services are legitimately ``classical`` (TLS), ``symmetric`` (a cache with no
 asymmetric crypto), or ``n/a`` (no crypto surface at all) — that is fine and
-reported plainly. NOTHING here is quantum-resistant: no SKStacks service has a
-PQC transport yet, and we never claim otherwise.
+reported plainly. NOTHING here is quantum-resistant: certificates and
+signatures are classical on every service, and we never claim otherwise. A
+hybrid post-quantum TLS key exchange (``transport_kex``) is a narrower claim
+that covers the key exchange at the Traefik edge only (not the certificates,
+not the overlay behind Traefik, not mesh VPNs, not app tokens).
 
 Source of truth = the actual descriptors in ``SKStacks/v2`` (compose/swarm
 ``services:``). We parse them rather than hard-coding the service list, so the
@@ -34,10 +43,16 @@ from typing import Optional
 # Posture vocabulary (per-service, transport-focused):
 #   classical  — asymmetric crypto on the wire/identity, Shor-breakable (TLS).
 #   symmetric  — only symmetric crypto present (AES/SHA) — Grover-only.
-#   hybrid-pq  — a PQC/hybrid transport is in place (NONE today — honest zero).
+#   hybrid-pq  — fully quantum-resistant on every crypto surface (NONE today,
+#                honest zero; a hybrid TLS key exchange alone does not qualify).
 #   n/a        — the service has no crypto surface of its own.
 #   unaudited  — could not be classified from the descriptor (UNKNOWN, flagged).
 POSTURES = ("classical", "symmetric", "hybrid-pq", "n/a", "unaudited")
+
+# TLS key exchange negotiated by the SKStacks Traefik edge (roles skfence and
+# skfenceha, Traefik v3.x), pinned via curvePreferences from skstacks v2.26.40.
+# FIPS 203 (ML-KEM) hybrid with X25519. Scope: key exchange only.
+TLS_KEX_HYBRID = "X25519MLKEM768"
 
 
 def _candidate_stack_roots() -> list[Path]:
@@ -82,7 +97,8 @@ def _parse_services(text: str) -> list[dict]:
 
     Indentation-based (no yaml dep): the ``services:`` block, then 2-space
     keys are service names; we grab each service's ``image:`` if present and
-    note whether it declares Traefik TLS labels (→ classical TLS transport).
+    note whether it declares Traefik TLS labels (→ hybrid-pq TLS key exchange at
+    the edge, classical certificates).
     """
     lines = text.splitlines()
     out: list[dict] = []
@@ -202,9 +218,9 @@ def _classify(svc: dict, stack: str = "") -> dict:
                 "transport": "classical",
                 "at-rest": "unaudited",
                 "identity": "unaudited",
-                "note": "Service declares Traefik TLS (classical transport); "
-                        "image/at-rest/identity not in the posture map — flagged "
-                        "unaudited.",
+                "note": "Service declares Traefik TLS (certificates classical; "
+                        "see TLS key exchange note); image/at-rest/identity not "
+                        "in the posture map — flagged unaudited.",
             }
         else:
             surfaces = {
@@ -215,6 +231,23 @@ def _classify(svc: dict, stack: str = "") -> dict:
                         "descriptor — crypto posture UNKNOWN (unaudited). Do not "
                         "assume secure.",
             }
+
+    # TLS key exchange is reported separately from the transport roll-up: a
+    # service behind the SKStacks Traefik edge negotiates the hybrid
+    # X25519MLKEM768 key exchange, but its certificates/signatures are classical,
+    # so ``transport`` (and the roll-up) stays classical. Services that do not
+    # declare Traefik TLS get no hybrid claim and keep their transport value.
+    if svc.get("tls"):
+        transport_kex = "hybrid-pq"
+        surfaces = dict(surfaces)
+        surfaces["note"] = (
+            f"{surfaces['note']} TLS key exchange at the Traefik edge: hybrid "
+            f"{TLS_KEX_HYBRID} (X25519 + ML-KEM-768, FIPS 203) from skstacks "
+            "v2.26.40, key exchange only; certificates and signatures remain "
+            "classical (ECDSA/RSA), so this service is not quantum-resistant."
+        )
+    else:
+        transport_kex = surfaces["transport"]
 
     # Roll the per-surface postures up into a single 'worst-honest' posture for
     # the one-line view: unaudited > classical > symmetric > n/a (hybrid-pq only
@@ -231,6 +264,7 @@ def _classify(svc: dict, stack: str = "") -> dict:
         "image": svc.get("image") or "(none)",
         "tls": bool(svc.get("tls")),
         "transport": surfaces["transport"],
+        "transport_kex": transport_kex,
         "at_rest": surfaces["at-rest"],
         "identity": surfaces["identity"],
         "posture": roll,
@@ -280,24 +314,31 @@ def build_stacks_report() -> dict:
     for s in services:
         counts[s["posture"]] = counts.get(s["posture"], 0) + 1
 
+    hybrid_kex = sum(1 for s in services if s.get("transport_kex") == "hybrid-pq")
     total = len(services)
     unaudited = counts.get("unaudited", 0)
     honest = (
         f"{total} SKStacks v2 service(s) itemized across {len(stack_files)} "
-        f"descriptor(s). NONE is quantum-resistant: every service transport is "
-        f"CLASSICAL TLS (ECDHE/RSA/ECDSA — Shor-breakable) or has no crypto "
-        f"surface. Counts: {counts['classical']} classical · "
+        f"descriptor(s). NONE is quantum-resistant: certificates and signatures "
+        f"are CLASSICAL (ECDSA/RSA, Shor-breakable) on every service, or the "
+        f"service has no crypto surface. {hybrid_kex} service(s) behind the "
+        f"Traefik edge get a hybrid post-quantum TLS key exchange "
+        f"({TLS_KEX_HYBRID}, X25519 + ML-KEM-768, FIPS 203), which protects "
+        f"recorded traffic against harvest-now-decrypt-later on that hop only. "
+        f"Counts: {counts['classical']} classical · "
         f"{counts['symmetric']} symmetric · {counts['n/a']} n/a · "
         f"{unaudited} unaudited (UNKNOWN — flagged, not assumed secure). "
-        "PQC has not reached the stack-transport layer (no PQC TLS / hybrid "
-        "KEX in Traefik); do not claim any stack service is post-quantum."
+        "Not covered: TLS certificates and signatures, the overlay behind "
+        "Traefik, mesh VPNs, app tokens (JWT/OIDC), and the Cloudflare to "
+        "origin leg (unverified). Do not claim end-to-end post-quantum or any "
+        "stack service quantum-resistant."
     )
 
     return {
         "report": "pqc-stacks-per-service",
         "stack_files": stack_files,
         "services": services,
-        "summary": {"total": total, **counts},
+        "summary": {"total": total, **counts, "hybrid_pq_tls_kex": hybrid_kex},
         "honest_claim": honest,
     }
 
@@ -319,7 +360,8 @@ def format_stacks_report(report: Optional[dict] = None) -> str:
         L.append(f"{m} {s['service']:<22} [{s['posture']:<9}] stack={s['stack']}")
         L.append(f"     image    : {s['image']}")
         L.append(
-            f"     surfaces : transport={s['transport']} · "
+            f"     surfaces : transport={s['transport']} "
+            f"(kex={s['transport_kex']}) · "
             f"at-rest={s['at_rest']} · identity={s['identity']}"
         )
         L.append(f"     note     : {s['note']}")
@@ -329,6 +371,11 @@ def format_stacks_report(report: Optional[dict] = None) -> str:
         f"Summary: {sm['total']} services · {sm['classical']} classical · "
         f"{sm['symmetric']} symmetric · {sm['n/a']} n/a · "
         f"{sm['hybrid-pq']} hybrid-pq · {sm['unaudited']} unaudited"
+    )
+    L.append(
+        f"TLS key exchange: {sm['hybrid_pq_tls_kex']} service(s) get hybrid-pq "
+        f"TLS key exchange ({TLS_KEX_HYBRID}); fully quantum-resistant: "
+        f"{sm['hybrid-pq']} (certificates and signatures are classical)"
     )
     L.append("")
     L.append(f"Honest claim: {rpt['honest_claim']}")

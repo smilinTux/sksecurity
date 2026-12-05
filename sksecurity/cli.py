@@ -83,8 +83,10 @@ def pqc_stacks(ctx, output_format):
 
     Lists every service/component declared in the SKStacks v2 descriptors
     (transport TLS / at-rest / identity), marking classical / symmetric / n/a
-    plainly and UNKNOWN services as 'unaudited' (never assumed-secure). No
-    stack service is quantum-resistant (transport is classical TLS).
+    plainly and UNKNOWN services as 'unaudited' (never assumed-secure). Services
+    behind the SKStacks Traefik edge get a hybrid post-quantum TLS key exchange
+    (X25519MLKEM768, FIPS 203; field transport_kex), but their certificates and
+    signatures are classical, so no stack service is quantum-resistant.
     """
     from .pqc_stacks import build_stacks_report, format_stacks_report
     try:
