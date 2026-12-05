@@ -90,10 +90,22 @@ maps to sprints Q0–Q9 of epic `PQC-MIGRATION`.
 | S5 | skchat group-key distribution | skchat | 🔴 HNDL + highest leverage | Q2 epoch ratchet + hybrid KEM |
 | S6 | skchat 1:1 DM crypto | skchat | 🔴 KEM / 🟡 sig | Q3 (KEM) / Q7 (sig) |
 | S7 | CapAuth Bunker E2E | capauth | 🟡 ephemeral, low HNDL | Q1 stretch / Phase 3 |
-| S8 | Transport: Tailscale/WireGuard | external | 🔴 HNDL, no in-WG fix | Q8 document + optional PSK |
-| S9 | Transport: Cloudflare TLS (origin leg) | external | 🟡 edge partial, origin vuln | Q8 OpenSSL 3.5 origins |
+| S8 | Transport: Tailscale/WireGuard | external | 🔴 HNDL, no in-WG fix (Curve25519) | Q8 document; planned path is NetBird (Rosenpass PSK exists but is deprecated; the X25519 + ML-KEM-1024 PSK exchange is announced, upstream PR #7098, not released) |
+| S9 | Transport: Cloudflare TLS (origin leg) | external | 🟡 edge hybrid (verified), origin leg hybrid-capable but unverified, certs classical | Q8 keep Traefik on a hybrid group; verify the origin leg with `scripts/pqc-tls-check.sh` and skstacks `docs/PQC.md` |
 | S10 | Transport: LiveKit/WebRTC DTLS-SRTP | external | 🔴 handshake / low HNDL | Q8 track upstream |
 | S11 | Stored long-lived secrets (skmem-pg, memory trees, root backup) | cross | 🔴 HNDL — prime target | Q4 hybrid key-wrap |
+
+**Traefik edge TLS key exchange (SKStacks).** As of skstacks v2.26.40 the Traefik
+edge (roles skfence and skfenceha) negotiates the hybrid TLS 1.3 key exchange
+X25519MLKEM768 (X25519 + ML-KEM-768, FIPS 203), pinned via `curvePreferences`
+(knob `TLS_CURVE_PREFERENCES`) and verified with real handshakes on public
+endpoints. Scope is the key exchange only, which protects recorded traffic against
+harvest-now-decrypt-later on that hop. Still classical: TLS certificates and
+signatures (ACME ECDSA/RSA, no post-quantum WebPKI), the overlay behind Traefik,
+mesh VPNs (S8) and app tokens (OIDC/JWT RS256/ES256). The Cloudflare edge to
+browsers is hybrid (verified); the Cloudflare to origin leg is not verified. Not
+end-to-end post-quantum. `sksecurity pqc-stacks` reports this per service as
+`transport_kex: hybrid-pq` while `quantum_resistant` stays false.
 
 **Symmetric surfaces already fine (do NOT redo):** AES-256-GCM bulk ciphers,
 SHA-256 hashes, HKDF/scrypt KDFs across all repos. Touching them is wasted effort;

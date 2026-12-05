@@ -8,6 +8,7 @@ All notable changes to `sksecurity` are documented here. The format is based on
 
 ### Security
 
+- `pqc-stacks` now reports TLS key exchange separately from TLS authentication: services behind the SKStacks Traefik edge get `transport_kex: hybrid-pq` (X25519MLKEM768, X25519 + ML-KEM-768, FIPS 203, as of skstacks v2.26.40) and the summary gains `hybrid_pq_tls_kex`. The `transport` roll-up stays `classical` and `quantum_resistant` stays false for every service, because certificates and signatures are classical. Fields are added only, JSON stays backward compatible. `docs/QUANTUM_RESISTANCE.md` S8 and S9 updated (Cloudflare origin leg reported as unverified).
 - Raised `cryptography` to `>=50.0.0,<51.0.0` (the advisory is fixed only in 50.0.0) and `mcp` to `>=1.30.0` to clear the 2026-11-13 dependency sweep findings.
 
 Breaking. Version 1.x presented itself as a security operations platform. Most of

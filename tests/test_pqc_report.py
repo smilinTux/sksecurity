@@ -453,3 +453,61 @@ def test_dashboard_handles_missing_stacks_gracefully(monkeypatch):
     monkeypatch.setattr(builtins, "__import__", fake_import)
     dash = P.build_dashboard(include_stacks=True)
     assert dash["stacks"].get("unavailable") is True
+
+
+# ---------------------------------------------------------------------------
+# TLS key exchange (hybrid X25519MLKEM768 at the SKStacks Traefik edge)
+# ---------------------------------------------------------------------------
+
+def test_traefik_tls_service_gets_hybrid_pq_kex_but_not_quantum_resistant():
+    row = _classify({"service": "mystery", "image": "weird/thing:1", "tls": True})
+    assert row["transport_kex"] == "hybrid-pq"
+    # certificates and signatures are classical, so the roll-up stays classical
+    assert row["transport"] == "classical"
+    assert row["quantum_resistant"] is False
+    assert "x25519mlkem768" in row["note"].lower()
+
+
+def test_known_image_behind_traefik_gets_hybrid_kex_only_when_tls_declared():
+    behind = _classify({"service": "openwebui", "image": "open-webui:main", "tls": True})
+    assert behind["transport_kex"] == "hybrid-pq"
+    assert behind["transport"] == "classical"
+    assert behind["quantum_resistant"] is False
+
+
+def test_service_without_traefik_tls_has_no_hybrid_kex():
+    pg = _classify({"service": "postgres", "image": "postgres:16-alpine", "tls": False})
+    assert pg["transport_kex"] != "hybrid-pq"
+    unk = _classify({"service": "mystery", "image": "weird/thing:1", "tls": False})
+    assert unk["transport_kex"] != "hybrid-pq"
+    assert unk["quantum_resistant"] is False
+
+
+def test_stacks_report_counts_hybrid_kex_separately_from_quantum_resistant(tmp_path, monkeypatch):
+    stack = tmp_path / "v2" / "apps" / "demo"
+    stack.mkdir(parents=True)
+    (stack / "docker-compose.yml").write_text(
+        "services:\n"
+        "  web:\n"
+        "    image: open-webui:main\n"
+        "    labels:\n"
+        "      - traefik.http.routers.web.tls=true\n"
+        "  db:\n"
+        "    image: postgres:16-alpine\n"
+    )
+    import sksecurity.pqc_stacks as ps
+    monkeypatch.setattr(ps, "_find_stack_files", lambda: [stack / "docker-compose.yml"])
+    rpt = ps.build_stacks_report()
+    sm = rpt["summary"]
+    assert sm["total"] == 2
+    assert sm["hybrid_pq_tls_kex"] == 1
+    assert sm["hybrid-pq"] == 0  # fully quantum-resistant stays zero
+    assert all(s["quantum_resistant"] is False for s in rpt["services"])
+    claim = rpt["honest_claim"].lower()
+    assert "none is quantum-resistant" in claim
+    assert "x25519mlkem768" in claim
+    assert "fips 203" in claim
+    assert "quantum-proof" not in claim and "quantum-safe" not in claim
+    text = ps.format_stacks_report(rpt)
+    assert "hybrid-pq TLS key exchange" in text
+    assert "kex=hybrid-pq" in text
