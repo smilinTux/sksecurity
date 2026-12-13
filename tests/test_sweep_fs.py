@@ -349,3 +349,54 @@ def test_app_caches_and_own_fixtures_excluded():
     for p in ["/home/u/.config/systemd/user/x.service", "/home/u/clawd/repo/app.env",
               "/home/u/.skcapstone/agents/opus/config/cursor-mcp.json"]:
         assert not _excluded(p, DEFAULT_EXCLUDE), p
+
+
+# ------------------------------------------- tracked-env: fakes, worktrees --
+
+def _repo_with(tmp_path, files):
+    repo = tmp_path / "t" / "repo"
+    repo.mkdir(parents=True)
+    _git("init", "-q", cwd=repo)
+    for rel, text in files.items():
+        p = repo / rel
+        p.parent.mkdir(parents=True, exist_ok=True)
+        p.write_text(text)
+    _git("add", "-A", cwd=repo)
+    _git("commit", "-qm", "x", cwd=repo)
+    return repo
+
+
+def _tracked(findings):
+    return [f for f in findings if f.klass == "secret.tracked-env"]
+
+
+def test_tracked_env_with_only_fake_secrets_is_not_a_finding(tmp_path):
+    # Shape of skstacks v1/tests/fixtures/sksec_bouncer_baseline/*.env, which
+    # opened one high incident per worktree on every sweep (2026-12).
+    fake = "example" + "Bouncer" + "Key0123456789abcdefABCDEF0123456789"
+    repo = _repo_with(tmp_path, {
+        "tests/fixtures/staging-set-sksec.env":
+            "APP_ENV=stg\nCROWDSEC_BOUNCER_API_KEY=" + fake + "\n"
+            "DB_PASSWORD=changeme\nAPI_TOKEN=\nLOG_LEVEL=info\n",
+        "config/plain.env": "LOG_LEVEL=info\nREPLICAS=3\n",
+    })
+    assert _tracked(fs.run(root=str(repo.parent))) == []
+
+
+def test_tracked_env_real_secret_still_flagged_even_in_fixtures(tmp_path):
+    repo = _repo_with(tmp_path, {
+        "tests/fixtures/leak.env": "API_TOKEN=" + FAKE_PW + "\n",
+        "tests/fixtures/tok.env": "GH=" + FAKE_TOKEN + "\n",
+        "tests/fixtures/dsn.env": "DATABASE_URL=postgresql://app:" + FAKE_PW + "@db/x\n",
+    })
+    got = sorted(os.path.basename(f.location) for f in _tracked(fs.run(root=str(repo.parent))))
+    assert got == ["dsn.env", "leak.env", "tok.env"]
+
+
+def test_tracked_env_fingerprint_is_shared_across_worktrees(tmp_path):
+    repo = _repo_with(tmp_path, {".env": "WALLET_KEY=" + FAKE_PW + "\n"})
+    wt = tmp_path / "t" / "wt-a"
+    _git("worktree", "add", "-q", str(wt), cwd=repo)
+    main_fp = {f.fingerprint for f in _tracked(fs._rule_tracked_env(str(repo), 30))}
+    wt_fp = {f.fingerprint for f in _tracked(fs._rule_tracked_env(str(wt), 30))}
+    assert main_fp and main_fp == wt_fp
