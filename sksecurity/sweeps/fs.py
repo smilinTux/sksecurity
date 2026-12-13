@@ -446,8 +446,60 @@ def _git_common_dir(repo: str) -> Optional[str]:
     return gd
 
 
+#: Words that mark a value as a deliberate stand-in (test fixtures, examples).
+#: Key names that mark a secret in an env file. Broader than _SECRET_KEY on
+#: purpose (WALLET_KEY, SIGNING_KEY, SEED): the value test below keeps it precise.
+_ENV_SECRET_KEY = re.compile(
+    r"(TOKEN|PASSWORD|PASSWD|SECRET|KEY|CREDENTIAL|MNEMONIC|SEED|SALT|AUTH)", re.I)
+_FAKE_MARKER = re.compile(r"(example|dummy|fake|fixture|placeholder|changeme|notreal|sample)", re.I)
+
+
+def _env_has_live_secret(path: str) -> bool:
+    """True if a tracked env file carries at least one value that could be a
+    real credential: a token-shaped value under any key, a DSN with a real
+    password, or a non-placeholder, non-fake value under a secret-named key.
+
+    A tracked env file with no such value is configuration, not a leak. The
+    skstacks bouncer fixtures (identical "example" keys) were raised as high
+    findings on every sweep, one ITIL incident per worktree (2026-12)."""
+    try:
+        text = Path(path).read_text(encoding="utf-8", errors="replace")
+    except OSError:
+        return True  # unreadable: keep reporting rather than guess it clean
+    for raw in text.splitlines():
+        line = raw.strip()
+        if not line or line.startswith("#") or "=" not in line:
+            continue
+        key, val = line.split("=", 1)
+        key = key.strip()
+        if key.startswith("export "):
+            key = key[7:].strip()
+        val = val.strip().strip("'\"")
+        if not val:
+            continue
+        if _TOKEN_PREFIX.match(val):
+            return True
+        m = _DSN_RE.search(val)
+        if m and _real_password(m.group(3)) and not _FAKE_MARKER.search(m.group(3)):
+            return True
+        if _ENV_SECRET_KEY.search(key) and not _PLACEHOLDER.match(val) \
+                and not _FAKE_MARKER.search(val):
+            return True
+    return False
+
+
+def _repo_identity(repo: str) -> str:
+    """One name for a repository however many worktrees it has: the main
+    checkout path, so a tracked file is one finding, not one per worktree."""
+    common = _git_common_dir(repo)
+    if not common:
+        return os.path.realpath(repo)
+    return os.path.dirname(common) if os.path.basename(common) == ".git" else common
+
+
 def _rule_tracked_env(repo: str, timeout: float) -> List[Finding]:
     out: List[Finding] = []
+    ident = _repo_identity(repo)
     try:
         proc = subprocess.run(
             ["git", "-c", "safe.directory=*", "-C", repo, "ls-files", "-z"],
@@ -465,10 +517,12 @@ def _rule_tracked_env(repo: str, timeout: float) -> List[Finding]:
                 continue
         except OSError:
             continue
+        if not _env_has_live_secret(full):
+            continue
         out.append(Finding(
             sweep=NAME, klass="secret.tracked-env", severity="high", location=full,
             summary="env file is tracked in git",
-            fingerprint=make_fingerprint(NAME, "secret.tracked-env", full),
+            fingerprint=make_fingerprint(NAME, "secret.tracked-env", ident, rel),
             rule="git-ls-files-env", kedb="ke-leak-skgentis-wallet-keys",
             remediation=REMEDIATION["secret.tracked-env"],
             details={"repo": repo, "relpath": rel}))
