@@ -400,3 +400,36 @@ def test_tracked_env_fingerprint_is_shared_across_worktrees(tmp_path):
     main_fp = {f.fingerprint for f in _tracked(fs._rule_tracked_env(str(repo), 30))}
     wt_fp = {f.fingerprint for f in _tracked(fs._rule_tracked_env(str(wt), 30))}
     assert main_fp and main_fp == wt_fp
+
+
+def test_tracked_env_config_keys_that_merely_contain_secret_words(tmp_path):
+    # Seen on real repos once fakes stopped hiding them: AUTHENTIK_* settings,
+    # *_KEY_FILE / *_PASSWORD_FILE paths and SECRETS_METHOD are configuration.
+    repo = _repo_with(tmp_path, {
+        "sso.env": "AUTHENTIK_REDIS__HOST=redis\nAUTHENTIK_LOG_LEVEL=info\n"
+                   "AUTHENTIK_POSTGRESQL__USER=authentik\n",
+        "nb.env": "NETBIRD_MGMT_API_CERT_KEY_FILE=/etc/letsencrypt/live/x/privkey.pem\n",
+        "gw.env": "SECRETS_METHOD=vault-file\nVAULT_PASSWORD_FILE=~/.config/x/vault-pass\n",
+    })
+    assert _tracked(fs.run(root=str(repo.parent))) == []
+
+
+def test_tracked_env_secret_words_as_whole_tokens_still_flagged(tmp_path):
+    repo = _repo_with(tmp_path, {
+        "a.env": "AUTHENTIK_SECRET_KEY=" + FAKE_PW + "\n",
+        "b.env": "AUTH_TOKEN=" + FAKE_PW + "\n",
+        "c.env": "BOUNCER_KEY_traefik=" + FAKE_PW + "\n",
+    })
+    got = sorted(os.path.basename(f.location) for f in _tracked(fs.run(root=str(repo.parent))))
+    assert got == ["a.env", "b.env", "c.env"]
+
+
+def test_tracked_env_policy_settings_with_scalar_values(tmp_path):
+    repo = _repo_with(tmp_path, {
+        "ak.env": "AUTHENTIK_POLICIES__PASSWORD__LENGTH_MIN=12\n"
+                  "AUTHENTIK_OIDC__ACCESS_TOKEN_VALIDITY=minutes=10\n"
+                  "AUTHENTIK_OIDC__GRANT_TYPES__ENABLE_REFRESH_TOKEN=true\n"
+                  "AUTHENTIK_OIDC__REFRESH_TOKEN_VALIDITY=days=30;hours=1\n",
+        "nb.env": "NETBIRD_TOKEN_SOURCE=idToken\n",
+    })
+    assert _tracked(fs.run(root=str(repo.parent))) == []

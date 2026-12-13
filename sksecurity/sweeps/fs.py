@@ -447,10 +447,26 @@ def _git_common_dir(repo: str) -> Optional[str]:
 
 
 #: Words that mark a value as a deliberate stand-in (test fixtures, examples).
-#: Key names that mark a secret in an env file. Broader than _SECRET_KEY on
-#: purpose (WALLET_KEY, SIGNING_KEY, SEED): the value test below keeps it precise.
-_ENV_SECRET_KEY = re.compile(
-    r"(TOKEN|PASSWORD|PASSWD|SECRET|KEY|CREDENTIAL|MNEMONIC|SEED|SALT|AUTH)", re.I)
+#: Words that mark a secret in an env key name, matched as whole
+#: underscore-separated words (AUTH_TOKEN yes, AUTHENTIK_LOG_LEVEL no).
+_ENV_SECRET_WORDS = {"TOKEN", "PASSWORD", "PASSWD", "PASS", "PW", "SECRET", "KEY",
+                     "APIKEY", "CREDENTIAL", "CREDENTIALS", "MNEMONIC", "SEED", "SALT"}
+#: A last word that makes the key a pointer or setting, not the secret itself
+#: (VAULT_PASSWORD_FILE, CERT_KEY_FILE, SECRETS_METHOD, DB_PASSWORD_HOST).
+_ENV_NOT_SECRET_LAST = {"FILE", "PATH", "DIR", "METHOD", "TYPE", "HOST", "PORT", "USER",
+                        "NAME", "ENABLED", "LEVEL", "ID", "URL", "MODE", "BACKEND", "SOURCE"}
+#: Scalar setting values: booleans, numbers, durations (minutes=10, days=30;hours=1).
+_ENV_SCALAR = re.compile(
+    r"^(true|false|yes|no|on|off|\d+(\.\d+)?[smhdw]?|(\w+=\d+)(;\s*\w+=\d+)*)$", re.I)
+
+
+def _env_secret_key(key: str) -> bool:
+    words = [w for w in re.split(r"[_\-.]+", key.upper()) if w]
+    if not words or words[-1] in _ENV_NOT_SECRET_LAST:
+        return False
+    return any(w in _ENV_SECRET_WORDS for w in words)
+
+
 _FAKE_MARKER = re.compile(r"(example|dummy|fake|fixture|placeholder|changeme|notreal|sample)", re.I)
 
 
@@ -482,7 +498,9 @@ def _env_has_live_secret(path: str) -> bool:
         m = _DSN_RE.search(val)
         if m and _real_password(m.group(3)) and not _FAKE_MARKER.search(m.group(3)):
             return True
-        if _ENV_SECRET_KEY.search(key) and not _PLACEHOLDER.match(val) \
+        if val.startswith(("/", "./", "~/")) or _ENV_SCALAR.match(val):
+            continue  # a path to a secret, or a setting, not the secret
+        if _env_secret_key(key) and not _PLACEHOLDER.match(val) \
                 and not _FAKE_MARKER.search(val):
             return True
     return False
