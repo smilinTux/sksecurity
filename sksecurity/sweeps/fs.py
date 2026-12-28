@@ -541,7 +541,7 @@ def _rule_tracked_env(repo: str, timeout: float) -> List[Finding]:
             sweep=NAME, klass="secret.tracked-env", severity="high", location=full,
             summary="env file is tracked in git",
             fingerprint=make_fingerprint(NAME, "secret.tracked-env", ident, rel),
-            rule="git-ls-files-env", kedb="ke-leak-skgentis-wallet-keys",
+            rule="git-ls-files-env", kedb="ke-leak-tracked-env",
             remediation=REMEDIATION["secret.tracked-env"],
             details={"repo": repo, "relpath": rel}))
     return out
