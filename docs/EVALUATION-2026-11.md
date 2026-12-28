@@ -152,7 +152,7 @@ belongs in step 0 of the plan.
 | Estate need | Current coverage (evidence) | Gap | What sksecurity could do |
 |---|---|---|---|
 | Secrets committed to git | gitleaks in CI on 37 of 43 repo dirs (`secret-scan.yml`), GitGuardian on skharness only. Not covered: agent-seats, skcall, wt-base (no workflows), hermes-nextcloud-talk, hermes-skchat-channel, hermes-skworld, skrsi (no scanner) | 7 repos. CI only sees pushes, never the working tree or untracked files | Nothing new in CI. Its `guard install` pre-commit hook is redundant with gitleaks |
-| Secrets OUTSIDE git: remotes, units, `.env`, transcripts, chat exports | **None.** All 9 `ke-leak-*` KEDB entries (`~/clawd/skbrain-ops/pages/known-errors/`) were found by hand, and none records a detector. 4 of the 9 classes sit where CI cannot see them: PATs embedded in `.git/config` remote URLs (dvre, ww301), an API key in a committed systemd unit and a chat export (nvidia), and a tracked `.env` (skgentis). Card `7defb38b`, a DSN printed into a transcript, was found by a person | **The biggest gap, and the one Chef named ("on the filesystem")** | A scheduled filesystem secret sweep: remote URLs, unit files and drop-ins, `.env` files, agent session transcripts. It reports location and class plus a value fingerprint, never the value |
+| Secrets OUTSIDE git: remotes, units, `.env`, transcripts, chat exports | **None.** All 9 `ke-leak-*` KEDB entries (`~/clawd/skbrain-ops/pages/known-errors/`) were found by hand, and none records a detector. 4 of the 9 classes sit where CI cannot see them: PATs embedded in `.git/config` remote URLs (dvre, ww301), an API key in a committed systemd unit and a chat export (nvidia), and a tracked `.env`. Card `7defb38b`, a DSN printed into a transcript, was found by a person | **The biggest gap, and the one Chef named ("on the filesystem")** | A scheduled filesystem secret sweep: remote URLs, unit files and drop-ins, `.env` files, agent session transcripts. It reports location and class plus a value fingerprint, never the value |
 | File permissions on secret material | **None.** sk-cron-run checks its own env file only (mode 600 + owner) | No sweep of `~/.config/**/*.env`, keyrings, ssh keys, `~/.skcapstone/**/secrets` | The same sweep, with a mode/owner rule set |
 | Python dependency CVEs in `~/.skenv` and SK* repos | **None.** pip-audit, osv-scanner and bandit are absent everywhere, dependabot covers 2 repos, Renovate is configured but has opened zero PRs (skstacks `docs/skpatch-program.md` §7) | Total | Run `pip-audit` (or osv-scanner) against `~/.skenv` and each repo's lock/requirements |
 | Host OS package CVEs | skaegis (Wazuh) approved by Chef 2026-11-11 as the Detect layer, `optional/skaegis`, target v2.26.21, placement open. skpatch-hosts is live for patching | Covered by an approved plan | **Nothing. Do not duplicate skaegis** |
@@ -187,7 +187,7 @@ belongs in step 0 of the plan.
 - **Nodes (nor):** control `.158` (noroc2027) holds the mail jobs, gog and
   most of the checkouts. builder-standby `.41` holds checkouts and agent
   sessions. worker-gpu `.100` has fewer user secrets but its own `.skenv`.
-  The observer norpv1300 is never installed into. chi is Casey's estate and
+  The observer norpv1300 is never installed into. chi is a separate estate and
   shares code only, so the package is available to it, not imposed.
 
 ## 4. Recommendation: refactor and narrow, then extend

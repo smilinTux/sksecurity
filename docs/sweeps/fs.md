@@ -65,7 +65,7 @@ Noise control (see also docs/sweeps/reporting.md, Baseline):
 |---|---|---|---|
 | secret.git-remote-credential | user:pass@ or token@ in a remote URL in any `.git/config` or `config.worktree` | critical for a known token prefix, else high | ke-leak-github-pat-dvre |
 | secret.systemd-env | secret-looking `Environment=` in user and system units (and readable EnvironmentFile content) | critical or high | ke-leak-nvidia-apikey |
-| secret.tracked-env | `.env`, `*.env` in `git ls-files` | high | ke-leak-skgentis-wallet-keys |
+| secret.tracked-env | `.env`, `*.env` in `git ls-files` | high | ke-leak-tracked-env |
 | secret.dsn-in-transcript | postgres/mysql/redis/mongodb URL with a password in `*.jsonl` and shell history; one finding per distinct password, locations in `details` | high | none yet |
 | perm.secret-file | secret-bearing file readable by group/other or owned by someone else; ONE finding per directory (`details.files`; a writable-dir finding for the same directory is folded in as `dir_mode`); docs and templates under `secrets/` are ignored | medium | |
 | perm.secret-dir | parent dir of such a file writable by group/other | medium | |
